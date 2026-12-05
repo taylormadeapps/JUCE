@@ -58,6 +58,11 @@ uint32 ChildProcess::getExitCode() const
     return activeProcess != nullptr ? activeProcess->getExitCode() : 0;
 }
 
+int ChildProcess::getTerminationSignal() const
+{
+    return activeProcess != nullptr ? activeProcess->getTerminationSignal() : 0;
+}
+
 bool ChildProcess::waitForProcessToFinish (const int timeoutMs) const
 {
     auto timeoutTime = Time::getMillisecondCounter() + (uint32) timeoutMs;

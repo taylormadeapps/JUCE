@@ -107,6 +107,12 @@ public:
     /** If the process has finished, this returns its exit code. */
     uint32 getExitCode() const;
 
+    /** If the process was ended by a signal, this returns that signal's number
+        (POSIX only); otherwise 0. A process ended by a signal has no exit code,
+        so getExitCode() returns 0 for it.
+    */
+    int getTerminationSignal() const;
+
     /** Attempts to kill the child process.
         Returns true if it succeeded. Trying to read from the process after calling this may
         result in undefined behaviour.

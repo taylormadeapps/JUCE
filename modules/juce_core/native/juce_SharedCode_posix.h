@@ -1190,7 +1190,15 @@ public:
             return false;
         }
 
-        return ! WIFSIGNALED (childState);
+        // TayPE: keep the signal that ended the child; once reaped, waitpid
+        // cannot report it again.
+        if (pid == childPID && WIFSIGNALED (childState))
+        {
+            terminationSignal = WTERMSIG (childState);
+            return false;
+        }
+
+        return true;
     }
 
     int read (void* dest, int numBytes) noexcept
@@ -1244,14 +1252,20 @@ public:
                 exitCode = WEXITSTATUS (childState);
                 return (uint32) exitCode;
             }
+
+            if (pid == childPID && WIFSIGNALED (childState))
+                terminationSignal = WTERMSIG (childState);
         }
 
         return 0;
     }
 
+    int getTerminationSignal() const noexcept { return terminationSignal; }
+
     int childPID = 0;
     int pipeHandle = 0;
     int exitCode = -1;
+    int terminationSignal = 0;
     FILE* readHandle = {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ActiveProcess)

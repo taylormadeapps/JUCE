@@ -522,6 +522,8 @@ public:
         return (uint32) exitCode;
     }
 
+    int getTerminationSignal() const noexcept { return 0; }
+
     bool ok;
 
 private:

@@ -574,20 +574,48 @@ void CoreGraphicsContext::endTransparencyLayer()
 }
 
 //==============================================================================
+// TayPE: setFill runs for every colour change in every paint, and creating a
+// CGColor each time was most of its cost. A CGColor is immutable, so each
+// thread keeps the ones it made, by colour space and ARGB value, and sets the
+// same object again; the colour drawn is the one a new CGColor would give.
+static CGColorRef getReusableColour (CGColorSpaceRef colourSpace, Colour colour)
+{
+    struct Entry
+    {
+        CGColorSpaceRef colourSpace = nullptr;
+        uint32 argb = 0;
+        detail::ColorPtr color;
+    };
+
+    static thread_local std::array<Entry, 256> entries;
+
+    const auto argb = colour.getARGB();
+    auto& entry = entries[(size_t) ((argb * 2654435761u) >> 24)];
+
+    if (entry.color == nullptr || entry.colourSpace != colourSpace || entry.argb != argb)
+    {
+        const CGFloat components[] { colour.getFloatRed(),
+                                     colour.getFloatGreen(),
+                                     colour.getFloatBlue(),
+                                     colour.getFloatAlpha() };
+
+        entry.color.reset (CGColorCreate (colourSpace, components));
+        entry.colourSpace = colourSpace;
+        entry.argb = argb;
+    }
+
+    return entry.color.get();
+}
+
 void CoreGraphicsContext::setFill (const FillType& fillType)
 {
     state->setFill (fillType);
 
     if (fillType.isColour())
     {
-        const CGFloat components[] { fillType.colour.getFloatRed(),
-                                     fillType.colour.getFloatGreen(),
-                                     fillType.colour.getFloatBlue(),
-                                     fillType.colour.getFloatAlpha() };
-
-        const detail::ColorPtr color { CGColorCreate (rgbColourSpace.get(), components) };
-        CGContextSetFillColorWithColor (context.get(), color.get());
-        CGContextSetStrokeColorWithColor (context.get(), color.get());
+        const auto color = getReusableColour (rgbColourSpace.get(), fillType.colour);
+        CGContextSetFillColorWithColor (context.get(), color);
+        CGContextSetStrokeColorWithColor (context.get(), color);
         CGContextSetAlpha (context.get(), 1.0f);
     }
 }

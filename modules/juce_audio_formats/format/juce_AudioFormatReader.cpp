@@ -95,18 +95,21 @@ bool AudioFormatReader::read (int* const* destChannels,
     if (numSamplesToRead <= 0)
         return true;
 
+    // numChannels is set by the reader subclass, so may hold a value that doesn't fit in an int
+    const auto numSourceChannels = (int) jmin (numChannels, (unsigned int) std::numeric_limits<int>::max());
+
     if (! readSamples (destChannels,
-                       jmin ((int) numChannels, numDestChannels), startOffsetInDestBuffer,
+                       jmin (numSourceChannels, numDestChannels), startOffsetInDestBuffer,
                        startSampleInSource, numSamplesToRead))
         return false;
 
-    if (numDestChannels > (int) numChannels)
+    if (numSourceChannels < numDestChannels)
     {
         if (fillLeftoverChannelsWithCopies)
         {
             auto lastFullChannel = destChannels[0];
 
-            for (int i = (int) numChannels; --i > 0;)
+            for (int i = numSourceChannels; --i > 0;)
             {
                 if (destChannels[i] != nullptr)
                 {
@@ -116,13 +119,13 @@ bool AudioFormatReader::read (int* const* destChannels,
             }
 
             if (lastFullChannel != nullptr)
-                for (int i = (int) numChannels; i < numDestChannels; ++i)
+                for (int i = numSourceChannels; i < numDestChannels; ++i)
                     if (auto d = destChannels[i])
                         memcpy (d, lastFullChannel, sizeof (int) * originalNumSamplesToRead);
         }
         else
         {
-            for (int i = (int) numChannels; i < numDestChannels; ++i)
+            for (int i = numSourceChannels; i < numDestChannels; ++i)
                 if (auto d = destChannels[i])
                     zeromem (d, sizeof (int) * originalNumSamplesToRead);
         }
@@ -441,5 +444,70 @@ void MemoryMappedAudioFormatReader::touchSample (int64 sample) const noexcept
     else
         jassertfalse; // you must make sure that the window contains all the samples you're going to attempt to read
 }
+
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+struct AudioFormatReaderTests final : public UnitTest
+{
+    AudioFormatReaderTests()  : UnitTest ("AudioFormatReader", UnitTestCategories::audio) {}
+
+    struct TestReader final : public AudioFormatReader
+    {
+        explicit TestReader (int64 lengthInSamplesIn)  : AudioFormatReader (nullptr, "Test")
+        {
+            lengthInSamples = lengthInSamplesIn;
+            numChannels = 1;
+        }
+
+        bool readSamples (int* const* destChannels, int numDestChannels, int startOffsetInDestBuffer,
+                          int64 startSampleInFile, int numSamples) override
+        {
+            clearSamplesBeyondAvailableLength (destChannels, numDestChannels, startOffsetInDestBuffer,
+                                               startSampleInFile, numSamples, lengthInSamples);
+            numSamplesAvailable = numSamples;
+            return true;
+        }
+
+        int numSamplesAvailable = 0;
+    };
+
+    void runTest() override
+    {
+        testCase ("clearSamplesBeyondAvailableLength limits a read to the available samples", [&]
+        {
+            constexpr int64 length = 10;
+            constexpr auto numRequested = 4;
+
+            // The distance from this position back to the end of the file doesn't fit in an int
+            constexpr auto startBeyondIntRange = length - (int64) std::numeric_limits<int>::min() + 1;
+
+            struct TestCase
+            {
+                int64 start;
+                int numSamplesAvailable;
+            };
+
+            for (const auto& tc : { TestCase { 0,                     numRequested },
+                                    TestCase { length - numRequested, numRequested },
+                                    TestCase { length - 1,            1 },
+                                    TestCase { length,                0 },
+                                    TestCase { length + 1,            0 },
+                                    TestCase { startBeyondIntRange,   0 } })
+            {
+                TestReader reader { length };
+                int samples[numRequested]{};
+                int* channels[] { samples };
+
+                expect (reader.read (channels, (int) std::size (channels), tc.start, numRequested, false));
+                expectEquals (reader.numSamplesAvailable, tc.numSamplesAvailable);
+            }
+        });
+    }
+};
+
+static const AudioFormatReaderTests audioFormatReaderTests;
+
+#endif
 
 } // namespace juce
